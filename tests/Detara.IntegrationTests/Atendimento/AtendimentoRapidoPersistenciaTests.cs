@@ -6,8 +6,6 @@ using Detara.Domain.Entidades;
 using Detara.Domain.Financeiro;
 using Detara.Infrastructure.Financeiro;
 using Detara.Infrastructure.Persistencia;
-using Microsoft.Data.SqlClient;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Detara.IntegrationTests.Atendimento;
@@ -17,39 +15,21 @@ public sealed class AtendimentoRapidoPersistenciaTests : IAsyncLifetime
     private readonly Guid _empresaId = Guid.NewGuid();
     private readonly Guid _usuarioId = Guid.NewGuid();
     private DbContextOptions<DetaraDbContext> _options = null!;
-    private SqliteConnection? _sqlite;
+    private readonly BancoFinanceiroQa _banco = new(aceitarVariavelLegada: true);
 
     public async Task InitializeAsync()
     {
-        var sql = Environment.GetEnvironmentVariable("DETARA_QUICK_ENTRY_TEST_SQL");
-        if (string.IsNullOrWhiteSpace(sql))
-        {
-            _sqlite = new("Data Source=:memory:");
-            await _sqlite.OpenAsync();
-            _options = new DbContextOptionsBuilder<DetaraDbContext>().UseSqlite(_sqlite).Options;
-        }
-        else
-        {
-            var connection = new SqlConnectionStringBuilder(sql)
-            {
-                InitialCatalog = $"DetaraQuickEntryQa_{Guid.NewGuid():N}"
-            };
-            _options = new DbContextOptionsBuilder<DetaraDbContext>().UseSqlServer(connection.ConnectionString).Options;
-        }
-
+        _banco.Abrir();
+        _options = _banco.CriarOpcoes();
         await using var db = new DetaraDbContext(_options, new UsuarioTeste(Guid.Empty, false));
-        if (_sqlite is null) await db.Database.MigrateAsync();
-        else await db.Database.EnsureCreatedAsync();
+        await _banco.InicializarAsync(db);
         var empresa = new Empresa("QA Atendimento Rápido", "QA Atendimento Rápido", "12345678000190", $"qa-{_empresaId:N}");
         typeof(EntidadeBase).GetProperty(nameof(EntidadeBase.Id))!.SetValue(empresa, _empresaId);
         db.Empresas.Add(empresa);
         await db.SaveChangesAsync();
     }
 
-    public async Task DisposeAsync()
-    {
-        if (_sqlite is not null) await _sqlite.DisposeAsync();
-    }
+    public async Task DisposeAsync() => await _banco.DisposeAsync();
 
     [Fact]
     public async Task SolicitacoesDisputandoMesmaChave_PersistemSomenteUmaOsContaEPagamento()

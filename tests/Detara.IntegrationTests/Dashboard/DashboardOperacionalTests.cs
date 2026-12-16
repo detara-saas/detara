@@ -12,7 +12,6 @@ using Detara.Infrastructure.Financeiro;
 using Detara.Infrastructure.Persistencia;
 using Detara.Infrastructure.Plataforma;
 using Detara.Infrastructure.Notificacoes;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Detara.IntegrationTests.Dashboard;
@@ -23,20 +22,18 @@ public sealed class DashboardOperacionalTests : IAsyncLifetime
         new(2026, 8, 21, 15, 0, 0, TimeSpan.Zero);
     private static readonly PermissoesDashboardOperacional TodasPermissoes =
         new(true, true, true, true);
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly BancoFinanceiroQa _banco = new();
     private DbContextOptions<DetaraDbContext> _options = null!;
 
     public async Task InitializeAsync()
     {
-        await _connection.OpenAsync();
-        _options = new DbContextOptionsBuilder<DetaraDbContext>()
-            .UseSqlite(_connection)
-            .Options;
+        _banco.Abrir();
+        _options = _banco.CriarOpcoes();
         await using var db = CriarContexto(ContextoTeste.Anonimo);
-        await db.Database.EnsureCreatedAsync();
+        await _banco.InicializarAsync(db);
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _banco.DisposeAsync();
 
     [Fact]
     public async Task EmpresaSemDados_RetornaZerosEListasVazias()

@@ -4,7 +4,6 @@ using Detara.Domain.Entidades;
 using Detara.Domain.Financeiro;
 using Detara.Infrastructure.Financeiro;
 using Detara.Infrastructure.Persistencia;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,17 +13,17 @@ namespace Detara.IntegrationTests.Financeiro;
 
 public sealed class DespesasPersistenciaTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly BancoFinanceiroQa _banco = new();
     private DbContextOptions<DetaraDbContext> _options = null!;
     private readonly Guid _a = Guid.NewGuid(), _b = Guid.NewGuid();
     private static readonly DateOnly Hoje = new(2026, 9, 7);
     public async Task InitializeAsync()
     {
-        await _connection.OpenAsync();
-        _options = new DbContextOptionsBuilder<DetaraDbContext>().UseSqlite(_connection).Options;
-        await using var db = Contexto(Guid.Empty); await db.Database.EnsureCreatedAsync();
+        _banco.Abrir();
+        _options = _banco.CriarOpcoes();
+        await using var db = Contexto(Guid.Empty); await _banco.InicializarAsync(db);
     }
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _banco.DisposeAsync();
     private DetaraDbContext Contexto(Guid id) => new(_options, new Usuario(id));
     private async Task<(Guid Categoria, Guid Regra)> PrepararAsync(Guid id)
     {
@@ -108,6 +107,28 @@ public sealed class DespesasPersistenciaTests : IAsyncLifetime
         Assert.Equal(2, persisted.Pagamentos.Count); Assert.Equal(4500, persisted.ValorPago);
         Assert.Single(persisted.Pagamentos, x => x.Status == StatusPagamento.Confirmado);
     }
+    [Fact]
+    public async Task IndiceFiltrado_RejeitaDoisPagamentosConfirmadosDaMesmaConta()
+    {
+        var ids = await PrepararAsync(_a);
+        await MaterializadorDespesas.MaterializarAsync(_options, _a, ids.Regra, Hoje, default);
+        await using var primeiro = Contexto(_a);
+        await using var segundo = Contexto(_a);
+        var contaA = await primeiro.ContasPagar.SingleAsync();
+        var contaB = await segundo.ContasPagar.SingleAsync();
+        primeiro.Add(contaA.RegistrarPagamento(Hoje, 4500, _a, DateTime.UtcNow));
+        var duplicado = contaB.RegistrarPagamento(Hoje, 4500, _a, DateTime.UtcNow);
+        await primeiro.SaveChangesAsync();
+
+        // Isola o índice da conta sem disputar também o token de concorrência do agregado.
+        segundo.Entry(contaB).State = EntityState.Detached;
+        segundo.Add(duplicado);
+        await Assert.ThrowsAsync<DbUpdateException>(() => segundo.SaveChangesAsync());
+
+        await using var verificar = Contexto(_a);
+        Assert.Single(await verificar.PagamentosContasPagar.ToArrayAsync());
+    }
+
     [Fact]
     public async Task Resumo_Filtros_Competencia_PagoReal_CanceladasFora()
     {
