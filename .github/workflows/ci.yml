@@ -112,6 +112,29 @@ jobs:
         run: |
           docker build --file whatsapp-gateway/Dockerfile --tag detara-whatsapp-gateway:ci .
           docker build --file deploy/Dockerfile.migrations --tag detara-migrations:ci .
+      - name: Validar runtime das imagens candidatas
+        shell: bash
+        run: |
+          set -euo pipefail
+          for component in api migrations; do
+            dockerfile=src/Detara.Api/Dockerfile
+            if [[ "$component" == migrations ]]; then dockerfile=deploy/Dockerfile.migrations; fi
+            expected=$(sed -n 's|^FROM mcr.microsoft.com/dotnet/aspnet:\([^@]*\)@.*|\1|p' "$dockerfile")
+            test -n "$expected"
+            runtimes=$(docker run --rm --network none --entrypoint dotnet "detara-${component}:ci" --list-runtimes)
+            printf '%s\n' "$runtimes"
+            grep -F "Microsoft.AspNetCore.App $expected [" <<< "$runtimes"
+            grep -F "Microsoft.NETCore.App $expected [" <<< "$runtimes"
+          done
+          docker run --rm --network none --entrypoint cat detara-api:ci /app/Detara.Api.deps.json |
+            jq -er '.libraries | keys[] | select(startswith("Microsoft.Bcl.Cryptography/"))'
+          docker run --rm --network none detara-migrations:ci --help
+          docker run --rm --network none --entrypoint sh detara-web:ci -ec '
+            root=/usr/share/nginx/html
+            test -s "$root/index.html"
+            test -s "$root/service-worker-assets.js"
+            grep -lF "\"$1\"" "$root"/_framework/dotnet.runtime.*.js
+          ' smoke "$expected"
       - name: Cleanup real Chromium sem rede externa
         run: >-
           docker run --rm --init --network none --read-only
