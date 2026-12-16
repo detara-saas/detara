@@ -31,3 +31,5 @@ Baseline Git: `e3eca2e9ffe26ddc8142eb4a7c03c1cce88e0634`, mesma SHA da `main` lo
 Revisar o resultado dos jobs `dotnet` e `containers`, incluindo o teste existente de Chromium. A eventual liberação precisa de aceite explícito da limitação de SQL Server desta etapa. Para DEV-FIN-01B, o SQL Server real permanece pré-requisito. Após um deploy autorizado em outra etapa, conferir digest dos containers em execução, `dotnet --list-runtimes` nas imagens .NET, versão do WASM servido, health/smoke autenticado, bundle e início do gateway. Monitorar a operação do João no período acordado.
 
 Nenhuma regra, contrato ou estrutura financeira foi implementada. Nenhuma migration nova, alteração de modelo, mudança de configuração produtiva, escrita em banco operacional, merge ou deploy faz parte da entrega.
+
+Validação complementar do SQL Server: [DEV-FIN-01A.1](DEV-FIN-01A-1-SQL-SERVER.md).
