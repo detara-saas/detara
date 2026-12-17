@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:4beef5b8919dcaa2dc924233bd069257e883cc7a061e09088a97d152d6a48510 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:8e275ae10c1e25bad09a33afd15ae38a96fb8c7b7183b3a158a35d58e4dd46da AS build
 WORKDIR /source
 COPY . .
 RUN dotnet tool restore
@@ -7,7 +7,7 @@ RUN dotnet restore src/Detara.Api/Detara.Api.csproj
 RUN ConnectionStrings__DefaultConnection='Server=localhost;Database=Detara;Integrated Security=True' \
     bash scripts/production/build-migration-bundle.sh /bundle
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.10@sha256:f1126d438ccc359f51cc6d4701a8deae513856cf10f5fe645d29ea6403dcac6b
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16@sha256:70aed2775011f119f2f2cca25a498b252db7bd67e6a683fd2b76ac729c21e784
 WORKDIR /migration
 ENV DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/dotnet-bundle
 COPY --from=build /bundle/detara-migrate /migration/detara-migrate

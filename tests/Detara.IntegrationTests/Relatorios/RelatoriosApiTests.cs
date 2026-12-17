@@ -17,7 +17,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -179,7 +178,7 @@ public sealed class RelatoriosApiTests : IAsyncLifetime
 
     private sealed class Factory : WebApplicationFactory<Program>
     {
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        private readonly BancoFinanceiroQa _banco = new();
         private readonly Dictionary<string, string?> _original = new();
         public Guid A { get; } = Guid.NewGuid(); public Guid B { get; } = Guid.NewGuid();
         public Factory()
@@ -187,7 +186,7 @@ public sealed class RelatoriosApiTests : IAsyncLifetime
             foreach (var (k, v) in new Dictionary<string, string>
             { ["Jwt__Emissor"] = "Detara.Tests", ["Jwt__Audiencia"] = "Detara.Tests", ["Jwt__ChaveAssinatura"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)), ["Jwt__ExpiracaoMinutos"] = "60", ["ConnectionStrings__DefaultConnection"] = "Data Source=unused" })
             { _original[k] = Environment.GetEnvironmentVariable(k); Environment.SetEnvironmentVariable(k, v); }
-            _connection.Open();
+            _banco.Abrir();
         }
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -195,7 +194,7 @@ public sealed class RelatoriosApiTests : IAsyncLifetime
             builder.ConfigureTestServices(s =>
             {
                 s.RemoveAll<DbContextOptions<DetaraDbContext>>(); s.RemoveAll<IDbContextOptionsConfiguration<DetaraDbContext>>(); s.RemoveAll<DetaraDbContext>(); s.RemoveAll<IHostedService>();
-                s.AddDbContext<DetaraDbContext>(o => o.UseSqlite(_connection));
+                s.AddDbContext<DetaraDbContext>(_banco.Configurar);
                 s.RemoveAll<TimeProvider>(); s.AddSingleton<TimeProvider>(new Relogio());
                 s.AddAuthentication(o => { o.DefaultAuthenticateScheme = "RelatoriosTest"; o.DefaultChallengeScheme = "RelatoriosTest"; o.DefaultForbidScheme = "RelatoriosTest"; })
                     .AddScheme<AuthenticationSchemeOptions, Auth>("RelatoriosTest", _ => { });
@@ -204,7 +203,7 @@ public sealed class RelatoriosApiTests : IAsyncLifetime
         public async Task PrepararAsync()
         {
             using var scope = Services.CreateScope(); var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<DetaraDbContext>>();
-            await using var sistema = new DetaraDbContext(options, new Usuario(Guid.Empty)); await sistema.Database.EnsureCreatedAsync();
+            await using var sistema = new DetaraDbContext(options, new Usuario(Guid.Empty)); await _banco.InicializarAsync(sistema);
             foreach (var id in new[] { A, B })
             {
                 var empresa = new Empresa("Teste", "Teste", id == A ? "11111111000111" : "22222222000122", id.ToString("N"));
@@ -233,7 +232,7 @@ public sealed class RelatoriosApiTests : IAsyncLifetime
             }
             await db.SaveChangesAsync();
         }
-        public override async ValueTask DisposeAsync() { await base.DisposeAsync(); await _connection.DisposeAsync(); foreach (var (k, v) in _original) Environment.SetEnvironmentVariable(k, v); }
+        public override async ValueTask DisposeAsync() { await base.DisposeAsync(); await _banco.DisposeAsync(); foreach (var (k, v) in _original) Environment.SetEnvironmentVariable(k, v); }
     }
     private static async Task Semear(DetaraDbContext db, Guid tenant, int fator)
     {

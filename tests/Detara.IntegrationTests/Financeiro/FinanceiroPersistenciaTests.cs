@@ -11,33 +11,32 @@ using Detara.Infrastructure.Agenda;
 using Detara.Infrastructure.Financeiro;
 using Detara.Infrastructure.Persistencia;
 using Detara.Infrastructure.Plataforma;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Detara.IntegrationTests.Financeiro;
 
 public sealed class FinanceiroPersistenciaTests : IAsyncLifetime
 {
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly BancoFinanceiroQa _banco = new();
     private DbContextOptions<DetaraDbContext> _options = null!;
     private Guid _empresaA; private Guid _empresaB;
     private readonly Guid _usuarioA = Guid.NewGuid();
 
     public async Task InitializeAsync()
     {
-        await _connection.OpenAsync();
-        _options = new DbContextOptionsBuilder<DetaraDbContext>().UseSqlite(_connection).Options;
+        _banco.Abrir();
+        _options = _banco.CriarOpcoes();
         var empresaA = new Empresa("Estética A", "Estética A Ltda", "11111111000111", "estetica-a",
             fusoHorario: "America/Sao_Paulo");
         var empresaB = new Empresa("Estética B", "Estética B Ltda", "22222222000122", "estetica-b");
         _empresaA = empresaA.Id; _empresaB = empresaB.Id;
         await using var sistema = new DetaraDbContext(_options, UsuarioContextoTeste.Anonimo);
-        await sistema.Database.EnsureCreatedAsync();
+        await _banco.InicializarAsync(sistema);
         sistema.Empresas.AddRange(empresaA, empresaB);
         await sistema.SaveChangesAsync();
     }
 
-    public async Task DisposeAsync() => await _connection.DisposeAsync();
+    public async Task DisposeAsync() => await _banco.DisposeAsync();
 
     [Fact]
     public async Task FinalizarExecucao_CriaContaNoMesmoSaveComSnapshotDaOs()
@@ -130,6 +129,56 @@ public sealed class FinanceiroPersistenciaTests : IAsyncLifetime
         Assert.Equal(StatusContaReceber.ParcialmentePago, atual.Status);
         Assert.Equal(2, atual.Pagamentos.Count);
         Assert.Equal(StatusPagamento.Estornado, atual.Pagamentos.Single(x => x.Id == pix.Id).Status);
+    }
+
+    [Fact]
+    public async Task RecebimentoParcial_EComplemento_RespeitamSaldoEStatus()
+    {
+        var conta = await CriarContaAsync(_empresaA, 100);
+        await using (var contexto = Contexto(_empresaA))
+        {
+            var parcial = await contexto.ContasReceber.Include(x => x.Pagamentos).SingleAsync();
+            contexto.Pagamentos.Add(parcial.RegistrarPagamento(FormaPagamento.Pix, 40.25m,
+                0, null, null, DateTime.UtcNow, _usuarioA));
+            await contexto.SaveChangesAsync();
+        }
+
+        await using (var contexto = Contexto(_empresaA))
+        {
+            var parcial = await contexto.ContasReceber.Include(x => x.Pagamentos).SingleAsync();
+            Assert.Equal(conta.Id, parcial.Id);
+            Assert.Equal(59.75m, parcial.ValorEmAberto);
+            Assert.Equal(StatusContaReceber.ParcialmentePago, parcial.Status);
+            Assert.Throws<InvalidOperationException>(() => parcial.RegistrarPagamento(FormaPagamento.Pix,
+                59.76m, 0, null, null, DateTime.UtcNow, _usuarioA));
+            contexto.Pagamentos.Add(parcial.RegistrarPagamento(FormaPagamento.Pix, 59.75m,
+                0, null, null, DateTime.UtcNow, _usuarioA));
+            await contexto.SaveChangesAsync();
+        }
+
+        await using var verificar = Contexto(_empresaA);
+        var quitada = await verificar.ContasReceber.Include(x => x.Pagamentos).SingleAsync();
+        Assert.Equal(StatusContaReceber.Pago, quitada.Status);
+        Assert.Equal(0, quitada.ValorEmAberto);
+        Assert.Equal(new[] { 40.25m, 59.75m }, quitada.Pagamentos.Select(x => x.Valor).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task RecebimentoComTresCasas_CaracterizaEscalaDoProvider()
+    {
+        await CriarContaAsync(_empresaA, 100);
+        await using (var contexto = Contexto(_empresaA))
+        {
+            var conta = await contexto.ContasReceber.SingleAsync();
+            contexto.Pagamentos.Add(conta.RegistrarPagamento(FormaPagamento.Pix, 10.125m,
+                0, null, null, DateTime.UtcNow, _usuarioA));
+            await contexto.SaveChangesAsync();
+        }
+
+        await using var verificar = Contexto(_empresaA);
+        var esperado = _banco.UsaSqlServer ? 10.13m : 10.125m;
+        Assert.Equal(esperado, (await verificar.Pagamentos.SingleAsync()).Valor);
+        Assert.Equal(esperado, (await verificar.ContasReceber.SingleAsync()).ValorRecebido);
     }
 
     [Fact]

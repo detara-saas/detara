@@ -23,7 +23,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -1067,7 +1066,7 @@ public sealed partial class ClientesVeiculosAutorizacaoTests : IAsyncLifetime
     {
         public const string EmailLogin = "login@detara.local";
         public const string SenhaLogin = "senha-segura-login";
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        private readonly BancoFinanceiroQa _banco = new();
         private readonly Dictionary<string, string?> _environmentBeforeTest = new();
         public Guid EmpresaId { get; } = Guid.NewGuid();
         public Guid EmpresaOutroTenantId { get; } = Guid.NewGuid();
@@ -1086,7 +1085,7 @@ public sealed partial class ClientesVeiculosAutorizacaoTests : IAsyncLifetime
             SetTestEnvironment("Jwt__ChaveAssinatura", Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
             SetTestEnvironment("Jwt__ExpiracaoMinutos", "60");
             SetTestEnvironment("ConnectionStrings__DefaultConnection", "Data Source=unused");
-            _connection.Open();
+            _banco.Abrir();
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -1095,14 +1094,14 @@ public sealed partial class ClientesVeiculosAutorizacaoTests : IAsyncLifetime
             builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.ConfigureTestServices(services =>
             {
-                // O worker tem testes próprios; esta fixture usa uma única conexão SQLite não concorrente.
+                // O worker tem testes próprios; manter a fixture HTTP isolada de escritas em background.
                 var despesasWorker = services.Single(x => x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
                     && x.ImplementationType == typeof(Detara.Infrastructure.Financeiro.DespesasWorker));
                 services.Remove(despesasWorker);
                 services.RemoveAll<DbContextOptions<DetaraDbContext>>();
                 services.RemoveAll<IDbContextOptionsConfiguration<DetaraDbContext>>();
                 services.RemoveAll<DetaraDbContext>();
-                services.AddDbContext<DetaraDbContext>(options => options.UseSqlite(_connection));
+                services.AddDbContext<DetaraDbContext>(_banco.Configurar);
                 services.AddAuthentication(options =>
                 {
                     options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
@@ -1118,7 +1117,7 @@ public sealed partial class ClientesVeiculosAutorizacaoTests : IAsyncLifetime
             using var scope = Services.CreateScope();
             var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<DetaraDbContext>>();
             await using var systemContext = new DetaraDbContext(options, TestUserContext.Anonymous);
-            await systemContext.Database.EnsureCreatedAsync();
+            await _banco.InicializarAsync(systemContext);
             var empresa = new Empresa("Empresa Teste", "Empresa Teste Ltda", "12345678000190", "empresa-teste");
             typeof(EntidadeBase).GetProperty(nameof(EntidadeBase.Id))!.SetValue(empresa, EmpresaId);
             var empresaOutroTenant = new Empresa(
@@ -1368,7 +1367,7 @@ public sealed partial class ClientesVeiculosAutorizacaoTests : IAsyncLifetime
         public new async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
-            await _connection.DisposeAsync();
+            await _banco.DisposeAsync();
             foreach (var (key, value) in _environmentBeforeTest)
             {
                 Environment.SetEnvironmentVariable(key, value);
